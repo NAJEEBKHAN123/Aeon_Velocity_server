@@ -5,20 +5,33 @@ const cors = require('cors');
 const rateLimit = require('express-rate-limit');
 
 const app = express();
+
+// Vercel provides port via environment variable
 const PORT = process.env.PORT || 5000;
 
-// Rate Limiting
+// Dynamic Rate Limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' 
+    ? parseInt(process.env.RATE_LIMIT_MAX_PROD) 
+    : parseInt(process.env.RATE_LIMIT_MAX_DEV),
   message: {
     error: 'Too many requests from this IP, please try again later.'
   }
 });
 
-// Improved CORS Configuration
+// Dynamic CORS Configuration
+const allowedOrigins = process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : ['http://localhost:5173'];
+
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  origin: function (origin, callback) {
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
@@ -28,43 +41,39 @@ app.use(limiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// MongoDB connection
+// MongoDB connection (with Vercel timeout handling)
 DBconnection();
 
 // Routes
 app.use('/api/contact', require('./routes/contactRoutes'));
 
-// Health check route
+// Health check
 app.get('/health', (req, res) => {
   res.status(200).json({ 
     status: 'OK', 
     message: 'Aeon Velocity Backend is Running',
-    timestamp: new Date().toISOString(),
-    database: 'Connected'
+    environment: process.env.NODE_ENV,
+    timestamp: new Date().toISOString()
   });
 });
 
 // Root route
 app.get('/', (req, res) => {
   res.json({ 
-    message: '🚀 Welcome to Aeon Velocity F1 STEM Racing Backend',
+    message: '🚀 Aeon Velocity Backend API',
     version: '1.0.0',
-    endpoints: {
-      contact: '/api/contact',
-      health: '/health'
-    }
+    environment: process.env.NODE_ENV
   });
 });
 
 // 404 handler
 app.use('*', (req, res) => {
   res.status(404).json({ 
-    error: 'Route not found',
-    message: `The route ${req.originalUrl} does not exist` 
+    error: 'Route not found'
   });
 });
 
-// Error handling middleware
+// Error handling
 app.use((error, req, res, next) => {
   console.error('Error:', error);
   res.status(500).json({ 
@@ -73,10 +82,14 @@ app.use((error, req, res, next) => {
   });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
-  console.log(`🌍 Environment: ${process.env.NODE_ENV}`);
-  console.log(`🔗 CORS enabled for: ${process.env.CORS_ORIGIN}`);
-  console.log(`🗄️  MongoDB: Connected to Aeon_Velocity database`);
-});
+// Start server - but for Vercel, we need to export the app
+// For local development
+if (process.env.NODE_ENV !== 'production') {
+  app.listen(PORT, () => {
+    console.log(`🚀 Server running on port ${PORT}`);
+    console.log(`🌍 Environment: ${process.env.NODE_ENV}`);
+  });
+}
+
+// Export for Vercel serverless functions
+module.exports = app;
